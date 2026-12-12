@@ -1,0 +1,12 @@
+# Chỉ đưa lên GitHub các project được chọn
+/*
+!/.gitignore
+!/README.md
+!/MayTinh/
+!/Melody/
+
+# File sinh ra khi build / hệ thống
+.DS_Store
+*.app/
+.build/
+build.log
