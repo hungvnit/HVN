@@ -82,30 +82,9 @@ struct SplitMix64: RandomNumberGenerator {
 
 struct ContentView: View {
     @EnvironmentObject var model: PlayerModel
-    @State private var dropTargeted = false
     @State private var leftHeight: CGFloat = 0
 
-    @ViewBuilder
-    private var dropOverlay: some View {
-        if dropTargeted {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 3, dash: [12, 8]))
-                .foregroundColor(.white.opacity(0.8))
-                .background(RoundedRectangle(cornerRadius: 24).fill(Color.white.opacity(0.06)))
-                .overlay(
-                    HStack(spacing: 8) {
-                        Sym("square.and.arrow.down", size: 18, weight: .bold)
-                        Text("Thả Để Thêm Vào Danh Sách")
-                    }
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                )
-                .padding(14)
-                .allowsHitTesting(false)
-        }
-    }
-
     var body: some View {
-        let colors = Theme.palette(model.currentTrack)
         HStack(alignment: .top, spacing: 0) {
             NowPlayingView()
                 .frame(width: 360)
@@ -128,6 +107,37 @@ struct ContentView: View {
             t.disablesAnimations = true
             withTransaction(t) { leftHeight = h }
         }
+        .modifier(MelodyWindowStyle())
+    }
+}
+
+/// Phần chung của cả hai giao diện: nền chuyển màu, chữ trắng, kéo thả nhạc vào cửa sổ
+struct MelodyWindowStyle: ViewModifier {
+    @EnvironmentObject var model: PlayerModel
+    @State private var dropTargeted = false
+
+    @ViewBuilder
+    private var dropOverlay: some View {
+        if dropTargeted {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 3, dash: [12, 8]))
+                .foregroundColor(.white.opacity(0.8))
+                .background(RoundedRectangle(cornerRadius: 24).fill(Color.white.opacity(0.06)))
+                .overlay(
+                    HStack(spacing: 8) {
+                        Sym("square.and.arrow.down", size: 18, weight: .bold)
+                        Text("Thả Để Thêm Vào Danh Sách")
+                    }
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                )
+                .padding(14)
+                .allowsHitTesting(false)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let colors = Theme.palette(model.currentTrack)
+        content
         .background(AnimatedBackground(colors: colors).ignoresSafeArea())
         .overlay(dropOverlay.ignoresSafeArea())
         .foregroundColor(.white)
@@ -154,7 +164,6 @@ struct AnimatedBackground: View {
 
     var body: some View {
         ZStack {
-            Theme.base
             Circle()
                 .fill(colors.first ?? .pink)
                 .frame(width: 560, height: 560)
@@ -182,6 +191,10 @@ struct AnimatedBackground: View {
         .onAppear {
             DispatchQueue.main.async { animate = true }
         }
+        // Màu nền đặt ngoài hiệu ứng lặp: nếu cửa sổ đổi cỡ đúng lúc hiệu ứng bắt đầu
+        // (mở app, chuyển Mini → Full) thì nền không bị co giãn theo, lộ dải xám bên phải.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.base.ignoresSafeArea())
     }
 }
 
@@ -202,11 +215,11 @@ struct NowPlayingView: View {
                     .font(.system(size: 21, weight: .bold, design: .rounded))
                     .lineLimit(1)
                 // Luôn giữ chỗ cho dòng này để chiều cao cột trái không đổi
-                Text("Kéo Thả Nhạc Vào Cửa Sổ Để Bắt Đầu")
+                Text(track == nil ? "Kéo Thả Nhạc Vào Cửa Sổ Để Bắt Đầu" : "Đang Tải Từ Google Drive…")
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundColor(.white.opacity(0.6))
                     .lineLimit(1)
-                    .opacity(track == nil ? 1 : 0)
+                    .opacity(track == nil || model.downloadingID != nil ? 1 : 0)
             }
             .padding(.horizontal, 8)
 
@@ -336,6 +349,10 @@ struct ArtworkView: View {
 
 struct PlaylistView: View {
     @EnvironmentObject var model: PlayerModel
+    /// Giao diện Mini: thêm nút âm lượng, hiện thời gian đang chạy trong dòng nhạc
+    var mini = false
+    /// Mini hiện vừa đúng 3 bài: 3 dòng cao 46, cách nhau 4, cộng lề trên dưới 4 (138 + 8 + 8)
+    static let miniListHeight: CGFloat = 154
     @State private var showOptions = false
     @State private var optionsHover = false
 
@@ -343,64 +360,9 @@ struct PlaylistView: View {
         let accent = Theme.palette(model.currentTrack)
 
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Danh Sách Phát")
-                        .font(.system(size: 24, weight: .heavy, design: .rounded))
-                    Text(playlistSummary)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.55))
-                }
-                Spacer()
-                Button { model.openPanel() } label: {
-                    HStack(spacing: 6) {
-                        Sym("plus", size: 12, weight: .bold)
-                        Text("Thêm Nhạc")
-                    }
-                }
-                .buttonStyle(PillButtonStyle(colors: accent))
-                .help("Thêm Bài Hát Hoặc Thư Mục (⌘O)")
-                Button { showOptions.toggle() } label: {
-                    Sym("ellipsis", size: 14, weight: .bold)
-                        .foregroundColor(.white)
-                        .frame(width: PillButtonStyle.height, height: PillButtonStyle.height)
-                        .background(
-                            Circle().fill(LinearGradient(colors: accent,
-                                                         startPoint: .leading,
-                                                         endPoint: .trailing))
-                                .raised3D(Circle())
-                        )
-                        .overlay(Circle().fill(Color.white.opacity(optionsHover ? 0.15 : 0)))
-                        .shadow(color: (accent.first ?? .pink).opacity(optionsHover ? 0.7 : 0.4),
-                                radius: optionsHover ? 12 : 8, y: 4)
-                        .scaleEffect(optionsHover ? 1.06 : 1)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PressStyle())
-                .onHover { optionsHover = $0 }
-                .animation(.easeOut(duration: 0.15), value: optionsHover)
-                .help("Tuỳ Chọn")
-                .popover(isPresented: $showOptions, arrowEdge: .bottom) {
-                    ClearAllMenu(colors: accent, disabled: model.tracks.isEmpty) {
-                        showOptions = false
-                        model.clearAll()
-                    }
-                }
-            }
-
-            if model.tracks.isEmpty {
-                EmptyStateView(colors: accent)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(Array(model.tracks.enumerated()), id: \.element.id) { item in
-                            TrackRow(track: item.element, index: item.offset)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .padding(.trailing, 24)
-                }
-            }
+            header(accent)
+            trackList(accent)
+                .frame(height: listHeight)
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -410,11 +372,83 @@ struct PlaylistView: View {
                 .raised3D(RoundedRectangle(cornerRadius: 26, style: .continuous), depth: 2)
         )
     }
+
+    private var listHeight: CGFloat? { mini ? Self.miniListHeight : nil }
+
+    private func header(_ accent: [Color]) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Danh Sách Phát")
+                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                Text(playlistSummary)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.55))
+            }
+            Spacer()
+            if mini { VolumeButton(colors: accent) }
+            Button { model.openPanel() } label: {
+                HStack(spacing: 6) {
+                    Sym("plus", size: 12, weight: .bold)
+                    Text("Thêm Nhạc")
+                }
+            }
+            .buttonStyle(PillButtonStyle(colors: accent))
+            .help("Thêm Bài Hát Hoặc Thư Mục (⌘O)")
+            CircleIconButton(icon: "cloud.fill", colors: accent) { model.openGoogleDrive() }
+                .help("Thêm Nhạc Từ Google Drive (⇧⌘O)")
+                .accessibilityLabel("Google Drive")
+            Button { showOptions.toggle() } label: {
+                Sym("ellipsis", size: 14, weight: .bold)
+                    .foregroundColor(.white)
+                    .frame(width: PillButtonStyle.height, height: PillButtonStyle.height)
+                    .background(
+                        Circle().fill(LinearGradient(colors: accent,
+                                                     startPoint: .leading,
+                                                     endPoint: .trailing))
+                            .raised3D(Circle())
+                    )
+                    .overlay(Circle().fill(Color.white.opacity(optionsHover ? 0.15 : 0)))
+                    .shadow(color: (accent.first ?? .pink).opacity(optionsHover ? 0.7 : 0.4),
+                            radius: optionsHover ? 12 : 8, y: 4)
+                    .scaleEffect(optionsHover ? 1.06 : 1)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressStyle())
+            .onHover { optionsHover = $0 }
+            .animation(.easeOut(duration: 0.15), value: optionsHover)
+            .help("Tuỳ Chọn")
+            .popover(isPresented: $showOptions, arrowEdge: .bottom) {
+                ClearAllMenu(colors: accent, disabled: model.tracks.isEmpty) {
+                    showOptions = false
+                    model.clearAll()
+                }
+            }
+            ModeSwitchButton(colors: accent)
+        }
+    }
 }
 
 extension PlaylistView {
+    @ViewBuilder
+    func trackList(_ accent: [Color]) -> some View {
+        if model.tracks.isEmpty {
+            EmptyStateView(colors: accent, mini: mini)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(Array(model.tracks.enumerated()), id: \.element.id) { item in
+                        TrackRow(track: item.element, index: item.offset, mini: mini)
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.trailing, 24)
+            }
+        }
+    }
+
     var playlistSummary: String {
         let total: Double = model.tracks.reduce(0.0) { $0 + $1.duration }
+        if model.scanningCloud { return "Đang Đọc Google Drive…" }
         return "\(model.tracks.count) Bài Hát · " + formatLong(total)
     }
 }
@@ -432,6 +466,7 @@ struct TrackRow: View {
     @EnvironmentObject var model: PlayerModel
     let track: Track
     let index: Int
+    var mini = false
     @State private var hover = false
 
     var body: some View {
@@ -487,7 +522,7 @@ struct TrackRow: View {
             Text(timeText(isCurrent: isCurrent))
                 .font(.system(size: 12, weight: isCurrent ? .bold : .medium, design: .rounded).monospacedDigit())
                 .foregroundColor(isCurrent ? .white.opacity(0.9) : .white.opacity(0.5))
-                .frame(minWidth: 44, alignment: .trailing)
+                .frame(minWidth: mini && isCurrent ? 96 : 44, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -508,8 +543,12 @@ struct TrackRow: View {
     }
 
     private func timeText(isCurrent: Bool) -> String {
-        guard isCurrent, model.duration > 0 else { return formatTime(track.duration) }
-        return formatTime(model.duration)
+        if model.downloadingID == track.id { return "Đang Tải…" }
+        if model.failedID == track.id { return "Không Tải Được" }
+        guard isCurrent, model.duration > 0 else { return track.duration > 0 ? formatTime(track.duration) : "–:–" }
+        // Mini không có thanh tua nên hiện thời gian đã chạy / tổng thời gian
+        return mini ? formatTime(model.currentTime) + " / " + formatTime(model.duration)
+                    : formatTime(model.duration)
     }
 
     private func rowFill(isCurrent: Bool, colors: [Color]) -> AnyShapeStyle {
@@ -525,8 +564,43 @@ struct TrackRow: View {
 struct EmptyStateView: View {
     @EnvironmentObject var model: PlayerModel
     var colors: [Color]
+    var mini = false
 
     var body: some View {
+        if mini { miniBody } else { fullBody }
+    }
+
+    /// Bản gọn cho cửa sổ Mini
+    private var miniBody: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 72, height: 72)
+                    .shadow(color: (colors.first ?? .pink).opacity(0.5), radius: 16, y: 6)
+                Sym("music.note.list", size: 30, weight: .bold)
+            }
+            Text("Kéo Thả File Nhạc Hoặc Cả Thư Mục Vào Cửa Sổ.")
+                .lineLimit(1)
+                .fixedSize()
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.55))
+            chooseButton
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var chooseButton: some View {
+        Button { model.openPanel() } label: {
+            HStack(spacing: 6) {
+                Sym("folder.badge.plus", size: 12, weight: .bold)
+                Text("Chọn Nhạc…")
+            }
+        }
+        .buttonStyle(PillButtonStyle(colors: colors))
+    }
+
+    private var fullBody: some View {
         VStack(spacing: 16) {
             ZStack {
                 Circle()
@@ -541,13 +615,7 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundColor(.white.opacity(0.55))
-            Button { model.openPanel() } label: {
-                HStack(spacing: 6) {
-                    Sym("folder.badge.plus", size: 12, weight: .bold)
-                    Text("Chọn Nhạc…")
-                }
-            }
-            .buttonStyle(PillButtonStyle(colors: colors))
+            chooseButton
             Text("Hỗ Trợ MP3 · M4A · AAC · WAV · AIFF · FLAC")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundColor(.white.opacity(0.35))

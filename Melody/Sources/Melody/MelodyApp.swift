@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 s.pruneMenus()
                 s.fixAboutPanel()
+                WindowMode.disableZoomButton()
             }
         }
         // Khi SwiftUI thêm mục vào menu (lúc mới mở app), sửa ngay để lần đầu mở menu đã đúng chữ
@@ -37,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         DispatchQueue.main.async { [weak self] in self?.pruneMenus() }
+        WindowMode.placeAtLaunch()
     }
 
     func pruneMenus() {
@@ -61,11 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             if let last = appMenu.items.last, last.isSeparatorItem { appMenu.removeItem(last) }
-            // Đổi "Giới thiệu về Melody Mini" thành "Về Melody Mini"
+            // Đổi "Giới thiệu về Melody" thành "Về Melody"
             // và cho mục này mở cửa sổ Giới Thiệu qua showAbout để chữ đúng ngay lần đầu
             for item in appMenu.items where item.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:))
                                             || item.action == #selector(AppDelegate.showAbout(_:)) {
-                if item.title != "Về Melody Mini" { item.title = "Về Melody Mini" }
+                if item.title != "Về Melody" { item.title = "Về Melody" }
                 if item.action != #selector(AppDelegate.showAbout(_:)) {
                     item.action = #selector(AppDelegate.showAbout(_:))
                     item.target = self
@@ -145,16 +147,17 @@ struct MelodyApp: App {
     init() {
         // Luôn hiển thị menu hệ thống bằng tiếng Việt
         UserDefaults.standard.set(["vi"], forKey: "AppleLanguages")
+        // Mỗi lần mở app luôn bắt đầu bằng giao diện Full
+        UserDefaults.standard.set(false, forKey: WindowMode.key)
     }
 
     var body: some Scene {
-        Window("Melody Mini", id: "main") {
-            ContentView()
+        Window("Melody", id: "main") {
+            RootView()
                 .environmentObject(model)
-                .frame(width: 600, height: 300)   // bản Mini: khoá cố định 600×300
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 600, height: 300)
+        .defaultSize(width: 980, height: 560)
         .windowResizability(.contentSize)
         .commands {
             // Menu Melody: chỉ giữ Giới Thiệu và Thoát
@@ -179,6 +182,8 @@ struct MelodyApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Thêm Nhạc…") { model.openPanel() }
                     .keyboardShortcut("o")
+                Button("Thêm Nhạc Từ Google Drive…") { model.openGoogleDrive() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
             }
             CommandMenu("Điều Khiển") {
                 Button("Phát / Tạm Dừng") { model.togglePlay() }
@@ -192,6 +197,14 @@ struct MelodyApp: App {
                     .keyboardShortcut(.upArrow)
                 Button("Giảm Âm Lượng") { model.volume = max(0, model.volume - 0.1) }
                     .keyboardShortcut(.downArrow)
+                Divider()
+                Button("Trộn Bài") { model.shuffle.toggle() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Chế Độ Lặp") { model.cycleRepeat() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                Divider()
+                Button("Đổi Giao Diện Full / Mini") { WindowMode.toggle() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
             }
         }
     }

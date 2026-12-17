@@ -11,7 +11,7 @@
 - Luôn dùng `Sym("tên.icon", size: ..., weight: ...)` (vẽ SF Symbols qua AppKit, định nghĩa trong ContentView.swift).
 
 ## Build
-- Build bằng `./build_app.sh` (dùng `swiftc` trực tiếp, không dùng SwiftPM).
+- Build bằng `./build-app.sh` (dùng `swiftc` trực tiếp, không dùng SwiftPM).
 - Máy là Intel (x86_64), macOS 14, Command Line Tools Swift 6.0.3.
 - Nếu lỗi `redefinition of module 'SwiftBridging'`: đổi tên
   `/Library/Developer/CommandLineTools/usr/include/swift/module.modulemap` thành `.bak`.

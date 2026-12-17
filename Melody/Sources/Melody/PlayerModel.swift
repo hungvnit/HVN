@@ -36,11 +36,19 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var shuffle = false
     @Published var repeatMode: RepeatMode = .off
 
+    /// Bài đang được tải từ Google Drive về để phát
+    @Published private(set) var downloadingID: UUID?
+    /// Bài tải không được (mất mạng, Google Drive chưa chạy…)
+    @Published private(set) var failedID: UUID?
+    /// Đang dò danh sách bài trong thư mục Google Drive
+    @Published private(set) var scanningCloud = false
+    private var download: CloudDownload?
+
     private var player: AVAudioPlayer?
     private var timer: Timer?
     private var lastVolume: Float = 0.8
 
-    static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "alac", "caf", "m4b"]
+    nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "alac", "caf", "m4b"]
 
     override init() {
         super.init()
@@ -49,8 +57,9 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         let saved = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
         let urls = saved.map { URL(fileURLWithPath: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        addURLs(urls, sort: false)
+            // Bài trên Drive luôn được giữ lại, kể cả khi app Google Drive chưa chạy
+            .filter { CloudDrive.isCloud($0) || FileManager.default.fileExists(atPath: $0.path) }
+        append(urls)
         setupRemoteCommands()
     }
 
@@ -81,7 +90,56 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    func addURLs(_ urls: [URL], sort: Bool = true) {
+    /// Chọn nhạc trong Google Drive
+    func openGoogleDrive() {
+        guard let app = CloudDrive.appURL else {
+            let alert = NSAlert()
+            alert.messageText = "Chưa Có Google Drive"
+            alert.informativeText = "Bạn cần cài app Google Drive cho máy tính và đăng nhập, rồi bấm lại nút này."
+            alert.addButton(withTitle: "Mở Trang Tải")
+            alert.addButton(withTitle: "Để Sau").keyEquivalent = "\u{1b}"   // phím Esc
+            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(CloudDrive.downloadPage) }
+            return
+        }
+        if NSRunningApplication.runningApplications(withBundleIdentifier: CloudDrive.appID).isEmpty {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: app, configuration: config)
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Chọn Nhạc Trong Google Drive"
+        panel.message = "Chọn Bài Hát Hoặc Thư Mục Nhạc Trong Google Drive"
+        panel.prompt = "Thêm"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.audio]
+        panel.directoryURL = CloudDrive.startFolder
+        if panel.runModal() == .OK { addURLs(panel.urls) }
+    }
+
+    func addURLs(_ urls: [URL]) {
+        guard urls.contains(where: CloudDrive.isCloud) else {
+            append(Self.audioFiles(in: urls))
+            return
+        }
+        // Thư mục trên mạng có thể liệt kê chậm, nên làm ở luồng phụ để app không bị đơ
+        scanningCloud = true
+        Task {
+            let files = await Task.detached { Self.audioFiles(in: urls) }.value
+            scanningCloud = false
+            append(files)
+            if files.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Không Thấy Bài Hát Nào"
+                alert.informativeText = "Thư mục này không có file nhạc, hoặc Google Drive chưa đăng nhập hay chưa có mạng."
+                alert.runModal()
+            }
+        }
+    }
+
+    /// Lấy mọi file nhạc trong các mục được chọn (kể cả thư mục con), xếp theo tên
+    nonisolated private static func audioFiles(in urls: [URL]) -> [URL] {
         var files: [URL] = []
         let fm = FileManager.default
         for url in urls {
@@ -89,30 +147,33 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
                 if let en = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                    for case let f as URL in en where Self.audioExtensions.contains(f.pathExtension.lowercased()) {
+                    for case let f as URL in en where audioExtensions.contains(f.pathExtension.lowercased()) {
                         files.append(f)
                     }
                 }
-            } else if Self.audioExtensions.contains(url.pathExtension.lowercased()) {
+            } else if audioExtensions.contains(url.pathExtension.lowercased()) {
                 files.append(url)
             }
         }
-        if sort {
-            files.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        }
+        return files.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    private func append(_ files: [URL]) {
         var existing = Set(tracks.map { $0.url.standardizedFileURL })
         for f in files {
             let key = f.standardizedFileURL
             if existing.contains(key) { continue }
             existing.insert(key)
+            // Không mở file chưa tải, nếu không cả thư mục sẽ bị tải về cùng lúc
+            let onlyOnline = CloudDrive.needsDownload(f)
             let t = Track(url: f,
                           title: f.deletingPathExtension().lastPathComponent,
                           artist: "Không Rõ Nghệ Sĩ",
-                          duration: Self.quickDuration(f),
+                          duration: onlyOnline ? 0 : Self.quickDuration(f),
                           artwork: nil)
             tracks.append(t)
             let id = t.id
-            Task { await self.loadMetadata(for: id, url: f) }
+            if !onlyOnline { Task { await self.loadMetadata(for: id, url: f) } }
         }
         save()
     }
@@ -188,6 +249,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func play(at index: Int) {
         guard tracks.indices.contains(index) else { return }
+        cancelDownload()
+        failedID = nil
+        if CloudDrive.needsDownload(tracks[index].url) {
+            downloadThenPlay(index)
+            return
+        }
         do {
             let p = try AVAudioPlayer(contentsOf: tracks[index].url)
             p.delegate = self
@@ -209,7 +276,47 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// Bài còn ở trên mạng: tải về trước, xong thì tự phát
+    private func downloadThenPlay(_ index: Int) {
+        let track = tracks[index]
+        player?.stop()
+        player = nil
+        timer?.invalidate()
+        timer = nil
+        isPlaying = false
+        currentTime = 0
+        if index != currentIndex { tracks[index].paletteSeed = UInt64.random(in: .min ... .max) }
+        currentIndex = index
+        downloadingID = track.id
+        updateNowPlaying()
+        let job = CloudDownload()
+        download = job
+        job.start(track.url) { [weak self] ok in
+            // Trong lúc tải, người dùng có thể đã chuyển bài hoặc xoá bài này
+            guard let self, self.download === job else { return }
+            self.download = nil
+            self.downloadingID = nil
+            guard let i = self.tracks.firstIndex(of: track) else { return }
+            if ok, !CloudDrive.needsDownload(track.url) {
+                self.play(at: i)
+                Task { await self.loadMetadata(for: track.id, url: track.url) }
+            } else {
+                self.failedID = track.id
+            }
+        }
+    }
+
+    private func cancelDownload() {
+        download?.cancel()
+        download = nil
+        downloadingID = nil
+    }
+
     func togglePlay() {
+        if downloadingID != nil {   // đang tải mà bấm nữa thì huỷ
+            cancelDownload()
+            return
+        }
         guard let p = player else {
             if !tracks.isEmpty { play(at: shuffle ? randomIndex() : (currentIndex ?? 0)) }
             return
@@ -225,6 +332,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        cancelDownload()
         player?.stop()
         player = nil
         isPlaying = false

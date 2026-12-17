@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Melody.app — chạy: ./build_app.sh
+# Build Melody.app — chạy: ./build-app.sh
 # Chi tiết (nếu có lỗi) được ghi vào build.log
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -84,6 +84,7 @@ cat > "${BUNDLE}/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSFileProviderDomainUsageDescription</key><string>Melody cần đọc nhạc trong Google Drive của bạn để phát. Melody không sửa hay xoá file nào.</string>
 </dict>
 </plist>
 PLIST
